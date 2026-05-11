@@ -2,16 +2,17 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net"
-	"io"
+	"sync"
 )
 
-
-var ConnectedCLients = 0;
+var ConnectedCLients = 0
+var waitGroup sync.WaitGroup
 
 func readCommand(conn net.Conn) (string, error) {
-	buffer := make([]byte, 512);
+	buffer := make([]byte, 512)
 	n, err := conn.Read(buffer[:])
 	if err != nil {
 		return "", err
@@ -21,7 +22,7 @@ func readCommand(conn net.Conn) (string, error) {
 }
 
 func respondToClient(conn net.Conn, command string) error {
-	_, err := conn.Write([]byte(command))	
+	_, err := conn.Write([]byte(command))
 	return err
 }
 
@@ -31,7 +32,7 @@ func TcpEchoServer(host string, port int) {
 
 	if err != nil {
 		log.Printf("failed to start tcp server: %s", err.Error())
-		return;
+		return
 	}
 
 	for {
@@ -39,28 +40,36 @@ func TcpEchoServer(host string, port int) {
 		conn, err := server.Accept()
 		if err != nil {
 			log.Printf("failed to accept connection: %s", err.Error())
-			break;
+			break
 		}
 
 		ConnectedCLients++
-		defer conn.Close()	
+		defer conn.Close()
 		log.Printf("A new client %s connected, total clients: %d", conn.RemoteAddr(), ConnectedCLients)
 
-		for {
-			command, err := readCommand(conn)
-			if err != nil {
-				conn.Close()
-				ConnectedCLients--
-				log.Printf("client disconnected: %s, total clients: %d", conn.RemoteAddr(), ConnectedCLients)
-				if err == io.EOF {
-					break;
-				}
+		waitGroup.Add(1)
+		go handleNewClients(conn, &waitGroup)
+	}
+	waitGroup.Wait()
+}
+
+func handleNewClients(conn net.Conn, waitGroup *sync.WaitGroup) {
+	defer waitGroup.Done()
+	for {
+		command, err := readCommand(conn)
+		if err != nil {
+			conn.Close()
+			ConnectedCLients--
+			log.Printf("client disconnected: %s, total clients: %d", conn.RemoteAddr(), ConnectedCLients)
+			if err == io.EOF {
+				waitGroup.Done()
+				break
 			}
-			log.Printf("received command: %s", command)
-			err = respondToClient(conn, command)
-			if err != nil {
-				log.Printf("failed to respond to client: %s", err.Error())
-			}	
+		}
+		log.Printf("received command: %s", command)
+		err = respondToClient(conn, command)
+		if err != nil {
+			log.Printf("failed to respond to client: %s", err.Error())
 		}
 	}
 }
